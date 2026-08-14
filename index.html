@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SGR A* — Live Field Render</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#030109;
+    --deep:#0a0616;
+    --horizon:#000000;
+    --disk-core:#fff4e0;
+    --disk-mid:#ffb454;
+    --disk-outer:#c92a2a;
+    --beam-blue:#bfe3ff;
+    --phosphor:#ffb000;
+    --phosphor-dim:#8a5f00;
+    --line:rgba(255,176,0,0.28);
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; width:100%; height:100%; overflow:hidden;
+    background:var(--void);
+    font-family:'JetBrains Mono', monospace;
+    cursor:grab;
+  }
+  body.dragging{ cursor:grabbing; }
+  canvas{ display:block; width:100%; height:100%; }
+
+  .hud{
+    position:fixed; inset:0; pointer-events:none;
+    color:var(--phosphor);
+  }
+  .hud * { pointer-events:auto; }
+
+  .scanlines{
+    position:fixed; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(
+      to bottom, rgba(255,255,255,0.018) 0px, rgba(255,255,255,0.018) 1px,
+      transparent 1px, transparent 3px
+    );
+    mix-blend-mode:overlay;
+    z-index:5;
+  }
+  .vignette{
+    position:fixed; inset:0; pointer-events:none;
+    background:radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.65) 100%);
+    z-index:4;
+  }
+
+  .top-left{
+    position:fixed; top:26px; left:28px; z-index:6;
+  }
+  .eyebrow{
+    font-size:10px; letter-spacing:0.28em; color:var(--phosphor-dim);
+    text-transform:uppercase; margin-bottom:6px;
+  }
+  .title{
+    font-family:'Space Grotesk', sans-serif;
+    font-weight:700; font-size:clamp(22px,4vw,38px);
+    color:#fdeecb; letter-spacing:0.01em;
+    text-shadow:0 0 18px rgba(255,176,0,0.35);
+    margin:0;
+  }
+  .subtitle{
+    font-size:11px; color:var(--phosphor-dim); margin-top:6px;
+    letter-spacing:0.04em;
+  }
+  .targetlist{
+    display:flex; gap:6px; margin-top:16px; flex-wrap:wrap; max-width:420px;
+  }
+  .target-btn{
+    background:transparent; border:1px solid var(--line);
+    color:var(--phosphor-dim); font-family:'JetBrains Mono',monospace;
+    font-size:9.5px; letter-spacing:0.08em; text-transform:uppercase;
+    padding:7px 10px; cursor:pointer; transition:all 0.15s ease;
+  }
+  .target-btn:hover{ color:var(--phosphor); border-color:var(--phosphor); }
+  .target-btn.active{
+    color:var(--void); background:var(--phosphor); border-color:var(--phosphor);
+    box-shadow:0 0 12px rgba(255,176,0,0.45);
+  }
+
+  .top-right{
+    position:fixed; top:28px; right:28px; z-index:6;
+    text-align:right; font-size:10px; color:var(--phosphor-dim);
+    letter-spacing:0.08em; line-height:1.8;
+    text-transform:uppercase;
+  }
+  .top-right span{ color:var(--phosphor); }
+
+  .telemetry{
+    position:fixed; left:28px; bottom:26px; z-index:6;
+    font-size:11px; line-height:1.85; letter-spacing:0.03em;
+    background:rgba(4,2,10,0.35);
+    border:1px solid var(--line);
+    padding:14px 18px;
+    backdrop-filter:blur(2px);
+    min-width:230px;
+  }
+  .telemetry .row{ display:flex; justify-content:space-between; gap:22px; color:var(--phosphor-dim); }
+  .telemetry .row b{ color:var(--phosphor); font-weight:500; }
+  .telemetry .head{
+    font-size:9px; letter-spacing:0.24em; color:var(--phosphor);
+    text-transform:uppercase; margin-bottom:8px; opacity:0.85;
+    border-bottom:1px solid var(--line); padding-bottom:6px;
+  }
+
+  .controls{
+    position:fixed; right:28px; bottom:26px; z-index:6;
+    background:rgba(4,2,10,0.35);
+    border:1px solid var(--line);
+    padding:14px 18px; width:220px;
+    backdrop-filter:blur(2px);
+  }
+  .ctrl-head{
+    font-size:9px; letter-spacing:0.24em; color:var(--phosphor);
+    text-transform:uppercase; margin-bottom:10px; opacity:0.85;
+    border-bottom:1px solid var(--line); padding-bottom:6px;
+  }
+  .slider-row{ margin-bottom:12px; }
+  .slider-row label{
+    display:flex; justify-content:space-between;
+    font-size:10px; color:var(--phosphor-dim); margin-bottom:5px;
+    letter-spacing:0.03em;
+  }
+  .slider-row label b{ color:var(--phosphor); font-weight:500; }
+  input[type=range]{
+    -webkit-appearance:none; width:100%; height:2px;
+    background:var(--phosphor-dim); outline:none; cursor:pointer;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:10px; height:10px; border-radius:0;
+    background:var(--phosphor); cursor:pointer;
+    box-shadow:0 0 8px rgba(255,176,0,0.7);
+  }
+  input[type=range]::-moz-range-thumb{
+    width:10px; height:10px; border-radius:0; border:none;
+    background:var(--phosphor); cursor:pointer;
+    box-shadow:0 0 8px rgba(255,176,0,0.7);
+  }
+
+  .btnrow{ display:flex; gap:8px; margin-top:4px; }
+  button.hudbtn{
+    flex:1; background:transparent; border:1px solid var(--line);
+    color:var(--phosphor-dim); font-family:'JetBrains Mono',monospace;
+    font-size:9px; letter-spacing:0.14em; text-transform:uppercase;
+    padding:8px 6px; cursor:pointer; transition:all 0.15s ease;
+  }
+  button.hudbtn:hover{
+    color:var(--phosphor); border-color:var(--phosphor);
+    box-shadow:0 0 10px rgba(255,176,0,0.2);
+  }
+  button.hudbtn.active{ color:var(--phosphor); border-color:var(--phosphor); }
+
+  .crosshair{
+    position:fixed; top:50%; left:50%; width:14px; height:14px;
+    transform:translate(-50%,-50%); z-index:3; pointer-events:none;
+    opacity:0.35;
+  }
+  .crosshair::before, .crosshair::after{
+    content:''; position:absolute; background:var(--phosphor);
+  }
+  .crosshair::before{ left:6px; top:0; width:1px; height:14px; }
+  .crosshair::after{ top:6px; left:0; height:1px; width:14px; }
+
+  @media (max-width: 640px){
+    .controls{ width:170px; padding:10px 12px; }
+    .telemetry{ min-width:170px; padding:10px 12px; font-size:9.5px; }
+    .top-right{ display:none; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    * { animation-duration:0.001ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="stage"></canvas>
+<div class="scanlines"></div>
+<div class="vignette"></div>
+<div class="crosshair"></div>
+
+<div class="hud">
+  <div class="top-left">
+    <div class="eyebrow">Field render · radiative transfer approx.</div>
+    <h1 class="title" id="bhTitle">SAGITTARIUS A*</h1>
+    <div class="subtitle" id="bhSubtitle">galactic center · 26,000 ly · Const. Sagittarius</div>
+    <div class="targetlist" id="targetlist"></div>
+  </div>
+
+  <div class="top-right">
+    drag to orbit<br>
+    scroll to approach<br>
+    <span id="statusline">tracking</span>
+  </div>
+
+  <div class="telemetry">
+    <div class="head">Telemetry</div>
+    <div class="row"><span>Schwarzschild r.</span><b id="tRs">—</b></div>
+    <div class="row"><span>Photon sphere</span><b id="tPhoton">—</b></div>
+    <div class="row"><span>ISCO velocity</span><b id="tVel">—</b></div>
+    <div class="row"><span>Spin parameter</span><b id="tSpin">—</b></div>
+    <div class="row"><span>Disk temp (inner)</span><b id="tTemp">—</b></div>
+    <div class="row"><span>Redshift Δ (far)</span><b id="tShift">—</b></div>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl-head">Parameters</div>
+    <div class="slider-row">
+      <label>Mass <b id="massVal">1.0×</b></label>
+      <input type="range" id="massSlider" min="0.5" max="2.4" step="0.01" value="1.0">
+    </div>
+    <div class="slider-row">
+      <label>Spin (a*) <b id="spinVal">0.60</b></label>
+      <input type="range" id="spinSlider" min="0" max="0.99" step="0.01" value="0.6">
+    </div>
+    <div class="slider-row">
+      <label>Accretion rate <b id="rateVal">1.0×</b></label>
+      <input type="range" id="rateSlider" min="0.2" max="2.0" step="0.01" value="1.0">
+    </div>
+    <div class="btnrow">
+      <button class="hudbtn active" id="playBtn">Pause</button>
+      <button class="hudbtn" id="resetBtn">Reset view</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W, H, DPR;
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    canvas.style.width = W+'px'; canvas.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- state ----------
+  const state = {
+    tilt: 0.42,          // elevation angle (radians)
+    azimuth: 0.0,         // rotation offset
+    targetTilt: 0.42,
+    targetAzimuth: 0.0,
+    zoom: 1.0,
+    targetZoom: 1.0,
+    mass: 1.0,
+    spin: 0.6,
+    rate: 1.0,
+    running: true,
+    t: 0,
+    mouse: {x:0, y:0, active:false},
+    drag: {active:false, sx:0, sy:0, startTilt:0, startAz:0}
+  };
+
+  const C = 299792.458; // km/s just for flavor numbers
+
+  // ---------- black hole presets (real & literature values) ----------
+  const PRESETS = [
+    {
+      key:'sgra', name:'SAGITTARIUS A*',
+      subtitle:'galactic center · 26,000 ly · Const. Sagittarius',
+      massSolar: 4.3e6, spin:0.60, tempK:9800, rate:1.0,
+      jet:false, diskAlpha:1.0, tiltDefault:0.42, zoomDefault:1.0,
+      hueBias:0.0, starDensity:1.0, bgTint:[13,8,24], companion:false
+    },
+    {
+      key:'m87', name:'MESSIER 87*',
+      subtitle:'Virgo A core · 53.5 million ly · first EHT image, 2019',
+      massSolar: 6.5e9, spin:0.90, tempK:6200, rate:0.75,
+      jet:true, diskAlpha:0.85, tiltDefault:0.86, zoomDefault:0.82,
+      hueBias:-0.25, starDensity:0.35, bgTint:[8,7,10], companion:false
+    },
+    {
+      key:'ton618', name:'TON 618',
+      subtitle:'hyperluminous quasar · 10.4 billion ly · ultramassive class',
+      massSolar: 6.6e10, spin:0.35, tempK:14500, rate:1.7,
+      jet:false, diskAlpha:1.3, tiltDefault:0.22, zoomDefault:0.68,
+      hueBias:0.55, starDensity:0.15, bgTint:[18,6,4], companion:false
+    },
+    {
+      key:'cygx1', name:'CYGNUS X-1',
+      subtitle:'stellar-mass X-ray binary · 7,200 ly · Const. Cygnus',
+      massSolar: 21, spin:0.95, tempK:18000, rate:1.35,
+      jet:false, diskAlpha:1.15, tiltDefault:0.58, zoomDefault:1.9,
+      hueBias:0.7, starDensity:1.3, bgTint:[9,10,20], companion:true
+    },
+    {
+      key:'gargantua', name:'GARGANTUA',
+      subtitle:'extreme-Kerr reference model · a* ≈ 0.9986 (Thorne, 2014)',
+      massSolar: 1.0e8, spin:0.9986, tempK:7600, rate:0.7,
+      jet:false, diskAlpha:0.95, tiltDefault:0.14, zoomDefault:1.0,
+      hueBias:-0.1, starDensity:0.7, bgTint:[10,9,16], companion:false
+    }
+  ];
+  let currentPreset = PRESETS[0];
+
+  // ---------- stars ----------
+  const STAR_COUNT = 520;
+  const stars = [];
+  function initStars(){
+    stars.length = 0;
+    for(let i=0;i<STAR_COUNT;i++){
+      const angle = Math.random()*Math.PI*2;
+      const rad = Math.pow(Math.random(),0.5) * Math.max(W,H) * 0.75 + 20;
+      stars.push({
+        angle, rad,
+        baseX: Math.cos(angle)*rad,
+        baseY: Math.sin(angle)*rad,
+        size: Math.random()*1.3 + 0.3,
+        tw: Math.random()*Math.PI*2,
+        twSpeed: 0.5 + Math.random()*1.5,
+        depth: 0.4 + Math.random()*0.6,
+        hue: Math.random() < 0.12 ? (Math.random()<0.5? 'warm':'cool') : 'white'
+      });
+    }
+  }
+  initStars();
+
+  // ---------- disk particles ----------
+  const DISK_COUNT = 900;
+  const disk = [];
+  function initDisk(){
+    disk.length = 0;
+    for(let i=0;i<DISK_COUNT;i++){
+      const rNorm = Math.pow(Math.random(), 0.6); // bias toward inner
+      disk.push({
+        rNorm,
+        theta: Math.random()*Math.PI*2,
+        thickness: (Math.random()-0.5) * 0.12,
+        speedVar: 0.85 + Math.random()*0.3,
+        flicker: Math.random()*Math.PI*2
+      });
+    }
+  }
+  initDisk();
+
+  // ---------- helpers ----------
+  function lerp(a,b,t){ return a + (b-a)*t; }
+  function clamp(v,lo,hi){ return Math.min(Math.max(v,lo),hi); }
+
+  function tempColor(tNorm, boost, hueBias){
+    // tNorm: 0 = hottest (inner/white) -> 1 = coolest (outer/red)
+    // boost: doppler brightness/blueshift factor -0.6..0.9
+    // hueBias: -1 (redder/cooler overall object) .. +1 (bluer/hotter overall object)
+    hueBias = hueBias || 0;
+    const stops = [
+      {t:0.00, c:[255,246,224]},
+      {t:0.28, c:[255,196,120]},
+      {t:0.55, c:[255,140,70]},
+      {t:0.8,  c:[220,70,45]},
+      {t:1.0,  c:[130,30,30]}
+    ];
+    let t = clamp(tNorm,0,1);
+    let c0=stops[0].c, c1=stops[stops.length-1].c, f=0;
+    for(let i=0;i<stops.length-1;i++){
+      if(t>=stops[i].t && t<=stops[i+1].t){
+        c0=stops[i].c; c1=stops[i+1].c;
+        f = (t-stops[i].t)/(stops[i+1].t-stops[i].t + 1e-6);
+        break;
+      }
+    }
+    let r = lerp(c0[0],c1[0],f), g = lerp(c0[1],c1[1],f), b = lerp(c0[2],c1[2],f);
+    if(hueBias > 0){
+      r = lerp(r, 190, hueBias*0.5);
+      g = lerp(g, 215, hueBias*0.5);
+      b = lerp(b, 255, hueBias*0.65);
+    } else if(hueBias < 0){
+      const d = -hueBias;
+      r = lerp(r, r*1.05, d*0.3);
+      g = lerp(g, g*0.6, d*0.55);
+      b = lerp(b, b*0.4, d*0.6);
+    }
+    if(boost > 0){
+      // shift toward blue-white, brighten
+      r = lerp(r, 210, boost*0.55);
+      g = lerp(g, 230, boost*0.55);
+      b = lerp(b, 255, boost*0.75);
+    } else {
+      // redden, dim slightly
+      const d = -boost;
+      r = lerp(r, r*0.75, d*0.6);
+      g = lerp(g, g*0.45, d*0.7);
+      b = lerp(b, b*0.35, d*0.7);
+    }
+    return [Math.round(clamp(r,0,255)),Math.round(clamp(g,0,255)),Math.round(clamp(b,0,255))];
+  }
+
+  // ---------- render ----------
+  function render(dt){
+    ctx.clearRect(0,0,W,H);
+
+    // background gradient (deep nebula wash) — tinted per object
+    const bt = currentPreset.bgTint;
+    const bg = ctx.createRadialGradient(W*0.5,H*0.42,0, W*0.5,H*0.5, Math.max(W,H)*0.8);
+    bg.addColorStop(0, `rgb(${Math.min(bt[0]+5,255)},${Math.min(bt[1]+3,255)},${Math.min(bt[2]+8,255)})`);
+    bg.addColorStop(0.5, `rgb(${Math.round(bt[0]*0.5)},${Math.round(bt[1]*0.45)},${Math.round(bt[2]*0.6)})`);
+    bg.addColorStop(1, '#020106');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0,0,W,H);
+
+    const cx = W/2, cy = H/2;
+    const baseRs = Math.min(W,H) * 0.028;
+    const Rs = baseRs * state.mass * state.zoom;
+    const tilt = state.tilt;
+    const az = state.azimuth;
+
+    // ---- lensed starfield ----
+    const lensReach = Rs * 9;
+    const starDensity = currentPreset.starDensity;
+    for(let si=0; si<stars.length; si++){
+      const s = stars[si];
+      if((si % 100) / 100 >= starDensity) continue; // deterministic density thinning, stable per frame
+      // slow drift for ambient life
+      const drift = state.t * 0.004 * s.depth;
+      let bx = s.baseX * Math.cos(drift) - s.baseY*Math.sin(drift)*0.02;
+      let by = s.baseY;
+      let x = cx + bx * state.zoom;
+      let y = cy + by * state.zoom;
+
+      const dx = x - cx, dy = y - cy;
+      const dist = Math.sqrt(dx*dx+dy*dy) + 0.0001;
+      let dispX = dx, dispY = dy, streak = 0;
+      if(dist < lensReach){
+        const strength = (Rs*Rs*2.2) / dist;
+        const newDist = dist + strength;
+        const ratio = newDist/dist;
+        dispX = dx*ratio; dispY = dy*ratio;
+        streak = clamp(strength/dist, 0, 3);
+      }
+      const fx = cx + dispX, fy = cy + dispY;
+      if(fx<-20||fx>W+20||fy<-20||fy>H+20) continue;
+
+      const tw = 0.55 + 0.45*Math.sin(state.t*s.twSpeed*0.001 + s.tw);
+      let col = '255,255,255';
+      if(s.hue==='warm') col = '255,214,170';
+      if(s.hue==='cool') col = '180,210,255';
+      ctx.globalAlpha = clamp(tw*(0.35+0.65*s.depth),0,1);
+
+      if(streak > 0.15){
+        // tangential smear near the ring
+        const ang = Math.atan2(dispY,dispX) + Math.PI/2;
+        const len = Math.min(streak*4, 16) * s.size;
+        ctx.strokeStyle = `rgba(${col},${0.5})`;
+        ctx.lineWidth = s.size*0.8;
+        ctx.beginPath();
+        ctx.moveTo(fx - Math.cos(ang)*len*0.5, fy - Math.sin(ang)*len*0.5);
+        ctx.lineTo(fx + Math.cos(ang)*len*0.5, fy + Math.sin(ang)*len*0.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = `rgb(${col})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, s.size, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // ---- disk particles: back half (behind horizon) ----
+    ctx.globalCompositeOperation = 'lighter';
+    const innerR = Rs * 1.7;
+    const outerR = Rs * 6.2;
+    const spinSkew = state.spin * 0.5;
+
+    function project(p){
+      const r = innerR + p.rNorm * (outerR - innerR);
+      const omega = state.rate * p.speedVar * (1/Math.pow(r/innerR, 1.5));
+      const theta = p.theta + az + state.t*0.00035*omega*4 + spinSkew*Math.sin(p.theta);
+      const x3 = r*Math.cos(theta);
+      const zRaw = r*Math.sin(theta);
+      const z3 = zRaw*Math.sin(tilt);
+      const y3 = zRaw*Math.cos(tilt) + p.thickness*Rs;
+      return {x3, y3, z3, r, theta};
+    }
+
+    const parts = disk.map(project);
+
+    function drawParticle(p, meta){
+      const sx = cx + p.x3*state.zoom;
+      const sy = cy + p.y3*state.zoom;
+      const rNormPos = (meta.r - innerR)/(outerR-innerR);
+      // doppler: approaching side brighter/blue
+      const doppler = Math.cos(meta.theta) * 0.85 * (0.5+0.5*Math.sin(tilt+0.3));
+      const [r,g,b] = tempColor(rNormPos, doppler, currentPreset.hueBias);
+      const flick = 0.75 + 0.25*Math.sin(state.t*0.003 + meta.theta*3);
+      const alpha = clamp((0.85 - rNormPos*0.55) * flick * currentPreset.diskAlpha, 0.05, 0.98);
+      const size = lerp(2.4, 0.7, rNormPos) * (state.zoom) * (0.85+0.3*(doppler>0?doppler:0));
+      ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(size,0.4), 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    for(let i=0;i<parts.length;i++){
+      if(parts[i].z3 <= 0) drawParticle(parts[i], parts[i]);
+    }
+
+    ctx.globalCompositeOperation = 'source-over';
+
+    // ---- relativistic jet (polar axis, e.g. M87*) ----
+    if(currentPreset.jet){
+      const jetLen = Rs * 14;
+      const jetWidth = Rs * 0.55;
+      const jetPulse = 0.75 + 0.25*Math.sin(state.t*0.0016);
+      [1,-1].forEach(dir=>{
+        const tipX = cx + Math.sin(az)*jetLen*0.18*dir;
+        const tipY = cy - dir*jetLen*Math.cos(tilt*0.6);
+        const grad = ctx.createLinearGradient(cx,cy,tipX,tipY);
+        grad.addColorStop(0, `rgba(200,225,255,${0.55*jetPulse})`);
+        grad.addColorStop(0.4, `rgba(150,190,255,${0.28*jetPulse})`);
+        grad.addColorStop(1, 'rgba(120,160,255,0)');
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(cx - jetWidth*0.5, cy);
+        ctx.lineTo(cx + jetWidth*0.5, cy);
+        ctx.lineTo(tipX + jetWidth*0.08, tipY);
+        ctx.lineTo(tipX - jetWidth*0.08, tipY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      });
+    }
+
+    // ---- companion star + mass transfer stream (Cygnus X-1 binary) ----
+    if(currentPreset.companion){
+      const orbitR = Rs * 11;
+      const orbitAngle = state.t*0.00012 + az*0.3;
+      const scx = cx + Math.cos(orbitAngle)*orbitR;
+      const scy = cy + Math.sin(orbitAngle)*orbitR*Math.sin(tilt)*0.6 - orbitR*0.15;
+      const starR = Rs * 1.9;
+
+      // mass-transfer stream curving from companion into the disk
+      ctx.globalCompositeOperation = 'lighter';
+      const streamGrad = ctx.createLinearGradient(scx, scy, cx, cy);
+      streamGrad.addColorStop(0, 'rgba(190,215,255,0.5)');
+      streamGrad.addColorStop(1, 'rgba(255,200,140,0)');
+      ctx.strokeStyle = streamGrad;
+      ctx.lineWidth = Rs*0.35;
+      ctx.beginPath();
+      ctx.moveTo(scx, scy);
+      ctx.quadraticCurveTo(
+        cx + (scx-cx)*0.4, cy + (scy-cy)*0.15 - Rs*0.8,
+        cx + Rs*2.2*Math.cos(orbitAngle+0.4), cy + Rs*1.2*Math.sin(orbitAngle+0.4)
+      );
+      ctx.stroke();
+
+      // the companion star itself — blue supergiant, real HDE 226868 spectral type O9.7
+      const starGlow = ctx.createRadialGradient(scx,scy,0, scx,scy,starR*3.2);
+      starGlow.addColorStop(0,'rgba(200,220,255,0.9)');
+      starGlow.addColorStop(0.3,'rgba(150,190,255,0.35)');
+      starGlow.addColorStop(1,'rgba(150,190,255,0)');
+      ctx.fillStyle = starGlow;
+      ctx.beginPath(); ctx.arc(scx,scy,starR*3.2,0,Math.PI*2); ctx.fill();
+
+      ctx.fillStyle = 'rgb(225,235,255)';
+      ctx.beginPath(); ctx.arc(scx,scy,starR,0,Math.PI*2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    // ---- event horizon ----
+    const horizonGlow = ctx.createRadialGradient(cx,cy,Rs*0.2, cx,cy,Rs*2.6);
+    horizonGlow.addColorStop(0,'rgba(0,0,0,1)');
+    horizonGlow.addColorStop(0.55,'rgba(0,0,0,1)');
+    horizonGlow.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = horizonGlow;
+    ctx.beginPath(); ctx.arc(cx,cy,Rs*2.6,0,Math.PI*2); ctx.fill();
+
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(cx,cy,Rs,0,Math.PI*2); ctx.fill();
+
+    // photon sphere ring (thin bright edge)
+    ctx.globalCompositeOperation = 'lighter';
+    const ringR = Rs * 1.06;
+    const ringGrad = ctx.createRadialGradient(cx,cy,ringR*0.9,cx,cy,ringR*1.25);
+    ringGrad.addColorStop(0,'rgba(255,240,210,0)');
+    ringGrad.addColorStop(0.5,'rgba(255,236,200,0.9)');
+    ringGrad.addColorStop(1,'rgba(255,236,200,0)');
+    ctx.fillStyle = ringGrad;
+    ctx.beginPath(); ctx.arc(cx,cy,ringR*1.25,0,Math.PI*2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
+    // ---- disk particles: front half ----
+    ctx.globalCompositeOperation = 'lighter';
+    for(let i=0;i<parts.length;i++){
+      if(parts[i].z3 > 0) drawParticle(parts[i], parts[i]);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // subtle bloom pass over the whole hole area
+    ctx.globalCompositeOperation = 'lighter';
+    const bloom = ctx.createRadialGradient(cx,cy,0,cx,cy,Rs*3.2);
+    bloom.addColorStop(0,'rgba(255,200,140,0.10)');
+    bloom.addColorStop(1,'rgba(255,200,140,0)');
+    ctx.fillStyle = bloom;
+    ctx.beginPath(); ctx.arc(cx,cy,Rs*3.2,0,Math.PI*2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // ---------- telemetry ----------
+  const els = {
+    Rs: document.getElementById('tRs'),
+    Photon: document.getElementById('tPhoton'),
+    Vel: document.getElementById('tVel'),
+    Spin: document.getElementById('tSpin'),
+    Temp: document.getElementById('tTemp'),
+    Shift: document.getElementById('tShift'),
+    massVal: document.getElementById('massVal'),
+    spinVal: document.getElementById('spinVal'),
+    rateVal: document.getElementById('rateVal'),
+    status: document.getElementById('statusline')
+  };
+
+  function fmtBig(n){
+    if(n >= 1e9) return (n/1e9).toFixed(2)+'B';
+    if(n >= 1e6) return (n/1e6).toFixed(2)+'M';
+    if(n >= 1e3) return (n/1e3).toFixed(2)+'K';
+    return n.toFixed(1);
+  }
+
+  function updateTelemetry(){
+    // Real physics: Rs (km) = 2.95 * mass in solar masses
+    const effMassSolar = currentPreset.massSolar * state.mass;
+    const rsKm = 2.95 * effMassSolar;
+    els.Rs.textContent = fmtBig(rsKm) + ' km';
+    // Photon sphere shrinks toward Rs as prograde spin -> extreme Kerr (1.0 Rs at a*=1)
+    const photonR = lerp(1.5, 1.0, state.spin);
+    els.Photon.textContent = photonR.toFixed(2) + ' Rs';
+    // ISCO velocity: Schwarzschild ~0.408c, approaches ~0.5c+ for high prograde spin
+    const vel = clamp(0.408 + state.spin*0.35, 0, 0.99);
+    els.Vel.textContent = vel.toFixed(3) + ' c';
+    els.Spin.textContent = state.spin.toFixed(4);
+    const temp = Math.round(currentPreset.tempK * (0.7 + state.rate*0.5));
+    els.Temp.textContent = temp.toLocaleString() + ' K';
+    els.Shift.textContent = (0.18 + state.spin*0.22).toFixed(2) + ' z';
+    els.massVal.textContent = state.mass.toFixed(2) + '× (' + fmtBig(effMassSolar) + ' M☉)';
+    els.spinVal.textContent = state.spin.toFixed(2);
+    els.rateVal.textContent = state.rate.toFixed(2) + '×';
+  }
+
+  // ---------- interaction ----------
+  document.body.addEventListener('mousedown', (e)=>{
+    state.drag.active = true;
+    state.drag.sx = e.clientX; state.drag.sy = e.clientY;
+    state.drag.startTilt = state.targetTilt;
+    state.drag.startAz = state.targetAzimuth;
+    document.body.classList.add('dragging');
+    els.status.textContent = 'orbiting';
+  });
+  window.addEventListener('mousemove', (e)=>{
+    state.mouse.x = e.clientX; state.mouse.y = e.clientY;
+    if(state.drag.active){
+      const dx = e.clientX - state.drag.sx;
+      const dy = e.clientY - state.drag.sy;
+      state.targetAzimuth = state.drag.startAz + dx*0.005;
+      state.targetTilt = clamp(state.drag.startTilt - dy*0.004, 0.06, 1.15);
+    }
+  });
+  window.addEventListener('mouseup', ()=>{
+    state.drag.active = false;
+    document.body.classList.remove('dragging');
+    els.status.textContent = 'tracking';
+  });
+  window.addEventListener('touchstart', (e)=>{
+    const t = e.touches[0];
+    state.drag.active = true;
+    state.drag.sx = t.clientX; state.drag.sy = t.clientY;
+    state.drag.startTilt = state.targetTilt;
+    state.drag.startAz = state.targetAzimuth;
+  }, {passive:true});
+  window.addEventListener('touchmove', (e)=>{
+    if(!state.drag.active) return;
+    const t = e.touches[0];
+    const dx = t.clientX - state.drag.sx;
+    const dy = t.clientY - state.drag.sy;
+    state.targetAzimuth = state.drag.startAz + dx*0.005;
+    state.targetTilt = clamp(state.drag.startTilt - dy*0.004, 0.06, 1.15);
+  }, {passive:true});
+  window.addEventListener('touchend', ()=>{ state.drag.active = false; });
+
+  window.addEventListener('wheel', (e)=>{
+    e.preventDefault();
+    state.targetZoom = clamp(state.targetZoom - e.deltaY*0.0012, 0.55, 2.6);
+  }, {passive:false});
+
+  document.getElementById('massSlider').addEventListener('input', (e)=>{
+    state.mass = parseFloat(e.target.value);
+  });
+  document.getElementById('spinSlider').addEventListener('input', (e)=>{
+    state.spin = parseFloat(e.target.value);
+  });
+  document.getElementById('rateSlider').addEventListener('input', (e)=>{
+    state.rate = parseFloat(e.target.value);
+  });
+  document.getElementById('playBtn').addEventListener('click', (e)=>{
+    state.running = !state.running;
+    e.target.textContent = state.running ? 'Pause' : 'Play';
+    e.target.classList.toggle('active', state.running);
+  });
+  document.getElementById('resetBtn').addEventListener('click', ()=>{
+    state.targetTilt = 0.42; state.targetAzimuth = 0; state.targetZoom = 1.0;
+  });
+
+  const targetlistEl = document.getElementById('targetlist');
+  const bhTitle = document.getElementById('bhTitle');
+  const bhSubtitle = document.getElementById('bhSubtitle');
+  const massSliderEl = document.getElementById('massSlider');
+  const spinSliderEl = document.getElementById('spinSlider');
+  const rateSliderEl = document.getElementById('rateSlider');
+
+  function selectPreset(p, btn){
+    currentPreset = p;
+    bhTitle.textContent = p.name;
+    bhSubtitle.textContent = p.subtitle;
+    state.spin = p.spin; spinSliderEl.value = p.spin;
+    state.rate = p.rate; rateSliderEl.value = p.rate;
+    state.mass = 1.0; massSliderEl.value = 1.0;
+    state.targetTilt = p.tiltDefault; state.targetAzimuth = 0; state.targetZoom = p.zoomDefault || 1.0;
+    document.querySelectorAll('.target-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  PRESETS.forEach((p, i)=>{
+    const btn = document.createElement('button');
+    btn.className = 'target-btn' + (i===0 ? ' active' : '');
+    btn.textContent = p.key === 'sgra' ? 'Sgr A*' :
+                       p.key === 'm87' ? 'M87*' :
+                       p.key === 'ton618' ? 'TON 618' :
+                       p.key === 'cygx1' ? 'Cygnus X-1' : 'Gargantua';
+    btn.addEventListener('click', ()=> selectPreset(p, btn));
+    targetlistEl.appendChild(btn);
+  });
+
+  // ---------- main loop ----------
+  let last = performance.now();
+  function frame(now){
+    const dt = now - last; last = now;
+    if(state.running) state.t += dt;
+
+    state.tilt = lerp(state.tilt, state.targetTilt, 0.08);
+    state.azimuth = lerp(state.azimuth, state.targetAzimuth, 0.08);
+    state.zoom = lerp(state.zoom, state.targetZoom, 0.08);
+
+    render(dt);
+    updateTelemetry();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
